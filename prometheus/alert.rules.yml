@@ -1,0 +1,11 @@
+groups:
+  - name: db_alerts
+    rules:
+      - alert: PostgresExporterDown
+        expr: up{job="postgres_exporter"} == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "postgres_exporter DOWN"
+          description: "Prometheus no puede scrapear pg_exporter:9187. Puede ser caída de DB, exporter o red."

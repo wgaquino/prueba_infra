@@ -1,0 +1,134 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: pg_mvp
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: payments
+    ports:
+      - "5432:5432"
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "work_mem=16MB"
+      - "-c"
+      - "wal_compression=on"
+      - "-c"
+      - "max_wal_size=1GB"
+      - "-c"
+      - "checkpoint_timeout=10min"
+      - "-c"
+      - "log_min_duration_statement=250ms"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - backups_data:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d payments"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: rabbit_mvp
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres_exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter
+    container_name: pg_exporter
+    environment:
+      DATA_SOURCE_NAME: "postgresql://app:app@pg_mvp:5432/payments?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9187:9187"
+
+  prometheus:
+    image: prom/prometheus
+    container_name: prometheus_mvp
+    volumes:
+      - prometheus_data:/prometheus
+      - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana
+    container_name: grafana_mvp
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+
+  etl_worker:
+    build:
+      context: ../etl
+    container_name: etl_worker_mvp
+    environment:
+      PYTHONUNBUFFERED: "1"
+
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: "5672"
+      RABBIT_USER: guest
+      RABBIT_PASSWORD: guest
+      QUEUE_NAME: etl_jobs
+
+      DB_HOST: pg_mvp
+      DB_PORT: "5432"
+      DB_NAME: payments
+      DB_USER: app
+      DB_PASSWORD: app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  backup_runner:
+    image: postgres:15
+    container_name: backup_runner_mvp
+    environment:
+      PGHOST: pg_mvp
+      PGPORT: "5432"
+      PGUSER: app
+      PGPASSWORD: app
+      PGDATABASE: payments
+      BACKUP_EVERY_SECONDS: "3600"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - backups_data:/backups
+      - ../scripts/backup_loop.sh:/backup_loop.sh:ro
+    entrypoint: ["/bin/bash", "/backup_loop.sh"]
+    restart: unless-stopped
+
+
+
+
+
+
+volumes:
+  pg_data:
+  backups_data:
+  grafana_data:
+  prometheus_data:
